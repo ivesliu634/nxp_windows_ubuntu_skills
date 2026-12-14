@@ -65,7 +65,8 @@ def local_file(root, relative):
     path = Path(relative)
     require(not path.is_absolute() and not path.drive, "evidence path must be relative")
     resolved = (root / path).resolve()
-    require(resolved.is_relative_to(root.resolve()) and resolved.is_file(),
+    boundary = root.parent if root.name == "records" else root
+    require(resolved.is_relative_to(boundary.resolve()) and resolved.is_file(),
             f"evidence missing or outside record directory: {relative}")
     return resolved
 

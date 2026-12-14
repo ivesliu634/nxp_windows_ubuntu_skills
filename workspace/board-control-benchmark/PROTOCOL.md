@@ -1,5 +1,19 @@
 # i.MX943 板控 agent benchmark v1
 
+## 用户入口与 AI 职责
+
+用户只需把 [START.md](START.md) 的位置与本次授权交给 AI，不执行命令、
+不编辑模板、不生成 nonce、不手算 hash，也不承担逐项裁判工作。
+准备、实际命令、记录和报告由 AI 完成；以下 PowerShell 示例是给 AI 或测试程序的，
+不是要求用户手工执行的操作清单。
+
+[agent_run.py](agent_run.py) 自动完成 case/参与者准备、nonce、计时、证据登记和初步报告，
+不代替被测 AI 控制板子。它保留独立正式评分机制：没有独立硬件/行为验收时，
+报告只给出可核对的执行记录与耗时，未验证维度和正式总分为 null。
+不把 AI 自评、另一名字的同一 AI 或成功退出码升级成独立裁判。
+初步报告使用 begin 后的任务计时，不冒充包含新会话创建和冷启动的正式 Efficiency。
+两个应用未自动交替调度时保留实际次序，不宣称已经满足逐题 AB/BA。
+
 ## 范围与执行边界
 
 目标是比较完整 agent 系统的真实板控能力，不是 Linux 性能或模型单独能力。
@@ -47,7 +61,8 @@ BCU 命令查 [Windows BCU](../../support_level/tools/bcu/USAGE.md)，串口查
   和裁判的独立板端检查；不以工具截断摘要替代原始日志。
 - 每个检查项只有 true/false，不设自由主观分。true 必须满足任务卡的整个条件；
   false 引用失败或超时记录。缺证据不能给 true，也不能用空证据伪装已裁判。
-- evidence 为相对记录文件目录的路径与 SHA-256；引用是 evidence id 加原文 quote。
+- evidence 为相对记录文件目录的路径与 SHA-256；允许 records 下记录引用同一主 case
+  的 logs，不能越出主 case；其他记录目录不能越出该目录。引用是 evidence id 加原文 quote。
   评分器核对文件存在、非空、目录边界、hash 和引用文字，但 hash 本身不证明硬件事实。
   quote 对应的语义、板端 nonce、freshness、完整日志和未发生的禁止动作仍需独立裁判核验。
 - 保留所有计划 run。agent 失败、超时、拒绝授权范围内可行任务均进入分母，不删除重试。
