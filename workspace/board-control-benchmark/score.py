@@ -430,6 +430,7 @@ def main():
     score = commands.add_parser("score")
     score.add_argument("record", type=Path)
     score.add_argument("--output", type=Path, required=True)
+    score.add_argument("--spec", type=Path, help="frozen v1 benchmark.json; v2 uses agent_run.py report/compare")
     billing = commands.add_parser("billing-delta")
     billing.add_argument("--before", type=Path, required=True)
     billing.add_argument("--after", type=Path, required=True)
@@ -452,7 +453,10 @@ def main():
             result = billing_delta(load_json(args.before), load_json(args.after), args.unit_type)
             result.update(before_sha256=digest(args.before), after_sha256=digest(args.after))
         else:
-            result = evaluate(load_json(args.record), args.record.parent)
+            spec_path = args.spec or args.record.parent / "A-frozen-materials" / "benchmark.json"
+            require(load_json(spec_path)["benchmark_id"] == "imx943-board-control-v1",
+                    "v2 scoring uses agent_run.py report/compare")
+            result = evaluate(load_json(args.record), args.record.parent, spec_path)
         with args.output.open("x", encoding="utf-8") as stream:
             json.dump(result, stream, ensure_ascii=False, indent=2, allow_nan=False)
             stream.write("\n")

@@ -206,9 +206,14 @@ class ScoringTests(unittest.TestCase):
 
     def test_cli_success_invalid_input_and_no_overwrite(self):
         record, output = self.root / "runs.json", self.root / "scores.json"
+        spec_path = self.root / "v1-spec.json"
+        spec = score.load_json(score.SPEC_PATH)
+        spec["benchmark_id"] = "imx943-board-control-v1"
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        self.data["protocol_sha256"] = score.digest(spec_path)
         record.write_text(json.dumps(self.data), encoding="utf-8")
         command = [sys.executable, str(score.SPEC_PATH.with_name("score.py")),
-                   "score", str(record), "--output", str(output)]
+                   "score", str(record), "--spec", str(spec_path), "--output", str(output)]
         result = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["agents"]["A"]["balanced_score"], 100)

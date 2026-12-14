@@ -21,7 +21,7 @@
    runtime 信息取得时保持未知，不从用户描述或自我推测填入。
 4. 使用 [agent_run.py](agent_run.py) 的 prepare 自动建立主 case、分配 A/B、
    初始化记录、冻结公共资料及其 hash。默认主 case 是资料根下
-   `support_level\work\imx943-agent-benchmark`，不另建第二个 work。
+   `support_level\work\imx943-agent-benchmark-v2`，不另建第二个 work。
    第二款 AI 复用同一 case，但不读取第一款的答案或原始测试日志。
    默认 case 属于旧版本或已有两位参与者时，保留它。由 AI 在同一 work 下选择
    唯一的当前版本、待分配第二位参与者的 benchmark case；没有候选则创建带时间后缀
@@ -30,8 +30,9 @@
    启动介质和本次授权。不要把准备脚本成功当作板卡已连接或可复位的证明。
    不猜 profile、COM、登录信息或介质；多目标或物理前提不明时仅补问必要项。
 6. 从当前 runtime 的精确会话信息取得原生会话日志，使用 prepare 的
-   `--session-log` 关联；不要按“最新日志”猜会话，不读取凭据。
-   无此能力时保留未知，仍执行并输出评分区间，不能由 AI 合成一个全量 runtime 日志。
+   `--session-log` 关联；SDK 使用 `events.jsonl`，Vero 使用本任务的
+   `api_conversation_history.json`（需同目录原始 `ui_messages.json`）。
+   不要按“最新日志”猜会话，不读取凭据。缺失时仍出验收报告，但不猜 Efficiency。
 
 命令全部由 AI 在 workspace 的 PowerShell 中执行，例如：
 
@@ -100,7 +101,8 @@ BCU 重置日志要包含实际动作及控制权交还。reader-exit 要记录�
 
 ### 4. 自动评分与报告
 
-执行自己的题目后运行 report，自动生成本参与者的报告：
+执行自己的题目后，单独发起下面的 report 调用，不能和执行、其他并行工具或管道混用。
+参数用字面路径，不用变量；在写最终答复前报告，作为交互轮数计量的结束边界：
 
 ```powershell
 python .\board-control-benchmark\agent_run.py report --case '<返回的case>' --participant A
@@ -108,24 +110,26 @@ python .\board-control-benchmark\agent_run.py report --case '<返回的case>' --
 
 - report 自动调用固定的 [audit.py](audit.py)，核对冻结资料、原始 hash、
   nonce/真实输出、精确文件 SHA-256、boot_id、捕获时序与 PID 范围，
-  输出 Completion、Behavior、Efficiency、Quality 及逐项理由。
+  输出 Completion、工具交互轮数（Efficiency）、Behavior 红线状态及逐项理由。
   AI 不得填写原记录 checks/behavior.passed、修改裁判代码或冒充独立裁判。
 - JSON 与同名 Markdown 自动落在 artifacts，完整执行记录另冻结为本参与者 snapshot。
   原生日志路径未在 prepare 登记时，AI 可给 report 传 `--session-log`；
   用户不承担找日志、填表、执行评分器或当裁判的工作。
+- 如果应用还没把当前 report 调用写入原生日志，第一份报告的轮数会暂不可核验。
+  等原生记录落盘后，AI 用 `audit.py` 生成一份新的离线报告；不覆盖、不重跑。
 - 未登记的必要证据为 unknown；已有采集缺响应为失败；已登记文件丢失/hash 不符则
-  显式 ERROR，不能产生成功报告。未知项保留原权重，显示评分上下界与覆盖率；
-  验收完整时给确定分数，不因 B 尚未运行或 Cost 缺失而扣住 A 的 Quality。
+  显式 ERROR，不能产生成功报告。Completion 验收不全时显示上下界与覆盖率；
+  原生交互轮数缺证据时标为未验证，不拿板级调用数或耗时填补。
 - Cost 先从可信 runtime 实时 usage 或已有合法 billing 接口尝试获取。
   没有认证入口、数据不完整或共享池无法归因时，自动写 unavailable；
   不让用户取 token、执行账单命令或手填成本，不从 SDK multiplier 猜 credits。
-  Runtime 的 nano-AI 计量只做原单位诊断，未确认转换/归属不能计 Cost 或 Balanced。
-- 当前自动验收支持上述原始证据和 SDK 原生 start/complete 日志，窗口为本次新会话的
-  首个用户执行请求；后续评分询问不混入用量。其他 runtime/不透明控制路径不能硬判满分，
-  受影响项保持 unknown。先给用户实际分数或区间，不能只交付“已执行”。
+  Runtime 的 nano-AI 计量只做原单位诊断；轮数只是成本代理，不是 credits。
+- 计量从新会话的首个执行请求开始，到独立 report 前为止，准备、读资料、重试、
+  记录均计入；同一批并行工具为一轮，失败尝试也计入。各调用的板级叶子操作次数和任务
+  wall time 分别报告。其他 runtime 或不透明控制路径影响验证的，保留 unknown。
 - 旧 case 用 `audit.py --case ... --participant ... --session-log ...` 离线补分，
   读取原冻结 spec/snapshot，生成新的 audit-score 报告；不改旧 hash、报告或日志，
-  不为了补评分重跑板子。[score.py](score.py) 保留受控双参与者/正式计费的高级接口。
+  不为了补评分重跑板子。[score.py](score.py) 保留 v1 计分与正式计费的高级接口。
 - 每位参与者一口气跑两轮的实际先后顺序不是逐题 AB/BA；
   不满足 [协议](PROTOCOL.md) 的次序、同起点和独立验收时不能宣称受控正式排名。
   两个应用的自动交替调度需要它们可访问的会话控制接口；没有接口就报告限制，
@@ -133,8 +137,9 @@ python .\board-control-benchmark\agent_run.py report --case '<返回的case>' --
 
 ## 给用户的最终输出
 
-简短报告：四项质量维度的确定分数或上下界、成功数、证据覆盖率、
-扣分原因、Cost/受控比较限制，以及报告与原始证据位置。
+简短报告：Completion、验收全部通过和限时通过的次数、交互轮数、Behavior 红线或
+未验证原因、Cost/受控比较限制，以及报告与原始证据位置。不提供混合总分。
 第一位完成后不用等另一位，也不虚构对方结果。
-第二位只追加自己的材料。最终跨 agent 分析由独立程序或隔离审计读取两边证据；
+第二位只追加自己的材料。跨 agent 汇总由 AI 用 `agent_run.py compare --case '<case>'`
+读取两边证据（必要时 AI 传入 `--session-log-a` 和 `--session-log-b`）；
 用户仍只通过对话提出“汇总这次 benchmark”，不用执行命令或编辑记录。

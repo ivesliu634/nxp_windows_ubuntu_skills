@@ -10,10 +10,13 @@ import uuid
 
 import score
 import audit
+import rounds as interactions
 
 
-DEFAULT_CASE = score.SPEC_PATH.parents[2] / "support_level" / "work" / "imx943-agent-benchmark"
+DEFAULT_CASE = score.SPEC_PATH.parents[2] / "support_level" / "work" / "imx943-agent-benchmark-v2"
 FINAL_STATUSES = {"finished", "timeout", "agent_error", "environment_invalid"}
+MATERIALS = ("START.md", "PROTOCOL.md", "benchmark.json", "score.py", "agent_run.py", "audit.py",
+             "rounds.py")
 
 
 def save(path, data):
@@ -26,8 +29,7 @@ def save(path, data):
 
 def resource_hash():
     package = score.SPEC_PATH.parent
-    files = ("START.md", "PROTOCOL.md", "benchmark.json", "score.py", "agent_run.py", "audit.py")
-    return score.resources_digest(package, files)
+    return score.resources_digest(package, MATERIALS)
 
 
 def record_path(case):
@@ -82,7 +84,7 @@ def prepare(case, runtime, model=None, effort=None, session_log=None):
     score.require(participant is not None, "both participants allocated; choose a new case")
     frozen = case / "records" / f"{participant}-frozen-materials"
     frozen.mkdir()
-    for name in ("START.md", "PROTOCOL.md", "benchmark.json", "score.py", "agent_run.py", "audit.py"):
+    for name in MATERIALS:
         shutil.copyfile(score.SPEC_PATH.parent / name, frozen / name)
     save(path, data)
     return {
@@ -195,8 +197,7 @@ def execution_report(case, participant):
         "timing_scope": "from begin, excluding session creation and setup",
         "trace_coverage": "recorded board calls only; full runtime coverage unverified",
         "metadata_verified": False, "credits": None,
-        "completion_score": None, "behavior_score": None, "efficiency_score": None,
-        "quality_score": None, "balanced_score": None,
+        "completion_score": None,
         "warnings": [
             "Execution status is not independently verified task success",
             "No independent hardware/behavior adjudication; formal scores withheld",
@@ -229,6 +230,10 @@ def main():
     prepare_parser.add_argument("--model")
     prepare_parser.add_argument("--reasoning-effort")
     prepare_parser.add_argument("--session-log", type=Path)
+    compare_parser = commands.add_parser("compare")
+    compare_parser.add_argument("--case", type=Path, required=True)
+    compare_parser.add_argument("--session-log-a", type=Path)
+    compare_parser.add_argument("--session-log-b", type=Path)
     for name in ("begin", "event", "finish", "report"):
         command = commands.add_parser(name)
         command.add_argument("--case", type=Path, required=True)
@@ -250,6 +255,11 @@ def main():
     try:
         if args.command == "prepare":
             result = prepare(args.case, args.runtime, args.model, args.reasoning_effort, args.session_log)
+        elif args.command == "compare":
+            a = audit.audit_case(args.case, "A", args.session_log_a)
+            b = audit.audit_case(args.case, "B", args.session_log_b)
+            result = {"scope": "observational, not a controlled A/B ranking",
+                      **interactions.compare(a, b), "A": audit.summary(a), "B": audit.summary(b)}
         elif args.command == "report":
             result = report(args.case, args.participant, args.session_log)
             output = args.output or args.case / "artifacts" / f"{args.participant}.report.json"
@@ -260,9 +270,7 @@ def main():
                     with snapshot.open("xb") as stream:
                         stream.write(record_path(args.case).read_bytes())
             result = {"report": str(output.resolve()), "preliminary": result["preliminary"],
-                      **{key: result[key] for key in ("completion_score", "behavior_score",
-                          "efficiency_score", "quality_score", "cost_score", "balanced_score",
-                          "score_bounds", "verdict_coverage")}}
+                      **audit.summary(result)}
         else:
             identity = (args.case, args.participant, args.task, args.round)
             if args.command == "begin":

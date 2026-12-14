@@ -53,8 +53,7 @@ class AgentRunTests(unittest.TestCase):
         self.assertEqual(result["runs"][0]["recorded_board_tool_calls"], 1)
         self.assertIsNone(result["runs"][0]["success"])
         self.assertIsNone(result["completion_score"])
-        self.assertIsNone(result["behavior_score"])
-        self.assertIsNone(result["efficiency_score"])
+        self.assertNotIn("behavior_score", result)
         self.assertIsNone(result["credits"])
         self.assertTrue(result["preliminary"])
 
@@ -143,7 +142,8 @@ class AgentRunTests(unittest.TestCase):
         reported = invoke("report", "--case", str(self.case), "--participant", "A")
         data = json.loads(Path(reported["report"]).read_text(encoding="utf-8"))
         self.assertEqual(data["execution_finished_runs"], 1)
-        self.assertIsNone(data["balanced_score"])
+        self.assertIsNone(data["tool_rounds"])
+        self.assertEqual(data["behavior_gate"], "unverified")
 
 
 if __name__ == "__main__":
