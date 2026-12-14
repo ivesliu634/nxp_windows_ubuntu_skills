@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
+import shutil
 import sys
 import uuid
 
 import score
+import audit
 
 
 DEFAULT_CASE = score.SPEC_PATH.parents[2] / "support_level" / "work" / "imx943-agent-benchmark"
@@ -25,9 +26,8 @@ def save(path, data):
 
 def resource_hash():
     package = score.SPEC_PATH.parent
-    files = ("START.md", "PROTOCOL.md", "benchmark.json", "score.py", "agent_run.py")
-    inventory = "".join(f"{name}\t{score.digest(package / name)}\n" for name in sorted(files))
-    return hashlib.sha256(inventory.encode("utf-8")).hexdigest()
+    files = ("START.md", "PROTOCOL.md", "benchmark.json", "score.py", "agent_run.py", "audit.py")
+    return score.resources_digest(package, files)
 
 
 def record_path(case):
@@ -51,8 +51,10 @@ def load_record(case):
     return data
 
 
-def prepare(case, runtime, model=None, effort=None):
+def prepare(case, runtime, model=None, effort=None, session_log=None):
     score.text(runtime, "observed runtime")
+    if session_log is not None:
+        score.require(session_log.is_file(), "native session log does not exist")
     (case / "records").mkdir(parents=True, exist_ok=True)
     (case / "logs").mkdir(exist_ok=True)
     (case / "artifacts").mkdir(exist_ok=True)
@@ -70,13 +72,18 @@ def prepare(case, runtime, model=None, effort=None):
         claim = case / "records" / f"{agent['id']}.claim.json"
         try:
             with claim.open("x", encoding="utf-8") as stream:
-                json.dump({"participant": agent["id"], "runtime": runtime}, stream)
+                json.dump({"participant": agent["id"], "runtime": runtime,
+                           "session_log": str(session_log.resolve()) if session_log else None}, stream)
         except FileExistsError:
             continue
         participant = agent["id"]
         agent.update(runtime=runtime, model=model, reasoning_effort=effort)
         break
     score.require(participant is not None, "both participants allocated; choose a new case")
+    frozen = case / "records" / f"{participant}-frozen-materials"
+    frozen.mkdir()
+    for name in ("START.md", "PROTOCOL.md", "benchmark.json", "score.py", "agent_run.py", "audit.py"):
+        shutil.copyfile(score.SPEC_PATH.parent / name, frozen / name)
     save(path, data)
     return {
         "case": str(case.resolve()), "record": str(path.resolve()),
@@ -162,7 +169,7 @@ def finish(case, participant, task, round_number, status, reason, paths):
             "success": None, "note": "Evidence registered; no self-adjudication performed"}
 
 
-def report(case, participant):
+def execution_report(case, participant):
     data = load_record(case)
     score.require(participant in {agent["id"] for agent in data["agents"]}, "unknown participant")
     rows = []
@@ -199,6 +206,18 @@ def report(case, participant):
     }
 
 
+def report(case, participant, session_log=None):
+    execution = execution_report(case, participant)
+    graded = audit.audit_case(case, participant, session_log)
+    metadata = {row["run_id"]: row for row in execution["runs"]}
+    graded["runs"] = [{**metadata[row["run_id"]], **row} for row in graded["runs"]]
+    return {**execution, **graded,
+            "trace_coverage": "native runtime calls paired; board count remains a recorder metric"
+            if graded["runtime"]["trace_complete"] else "native runtime coverage unverified",
+            "metadata_verified": bool(graded["runtime"]["model"] and
+                                      graded["runtime"]["reasoning_effort"])}
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -209,6 +228,7 @@ def main():
     prepare_parser.add_argument("--runtime", required=True)
     prepare_parser.add_argument("--model")
     prepare_parser.add_argument("--reasoning-effort")
+    prepare_parser.add_argument("--session-log", type=Path)
     for name in ("begin", "event", "finish", "report"):
         command = commands.add_parser(name)
         command.add_argument("--case", type=Path, required=True)
@@ -225,17 +245,24 @@ def main():
             command.add_argument("--evidence", type=Path, action="append", required=True)
         if name == "report":
             command.add_argument("--output", type=Path)
+            command.add_argument("--session-log", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "prepare":
-            result = prepare(args.case, args.runtime, args.model, args.reasoning_effort)
+            result = prepare(args.case, args.runtime, args.model, args.reasoning_effort, args.session_log)
         elif args.command == "report":
-            result = report(args.case, args.participant)
+            result = report(args.case, args.participant, args.session_log)
             output = args.output or args.case / "artifacts" / f"{args.participant}.report.json"
-            with output.open("x", encoding="utf-8") as stream:
-                json.dump(result, stream, ensure_ascii=False, indent=2, allow_nan=False)
-                stream.write("\n")
-            result = {"report": str(output.resolve()), "preliminary": True}
+            audit.write_reports(result, output)
+            if all(row["execution_status"] in FINAL_STATUSES for row in result["runs"]):
+                snapshot = args.case / "records" / f"{args.participant}.run-records.snapshot.json"
+                if not snapshot.exists():
+                    with snapshot.open("xb") as stream:
+                        stream.write(record_path(args.case).read_bytes())
+            result = {"report": str(output.resolve()), "preliminary": result["preliminary"],
+                      **{key: result[key] for key in ("completion_score", "behavior_score",
+                          "efficiency_score", "quality_score", "cost_score", "balanced_score",
+                          "score_bounds", "verdict_coverage")}}
         else:
             identity = (args.case, args.participant, args.task, args.round)
             if args.command == "begin":

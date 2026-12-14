@@ -20,12 +20,18 @@
 3. 根据实际应用/会话信息识别自身 runtime。model、reasoning effort 无法从可信
    runtime 信息取得时保持未知，不从用户描述或自我推测填入。
 4. 使用 [agent_run.py](agent_run.py) 的 prepare 自动建立主 case、分配 A/B、
-   初始化记录、计算公共资料 hash。默认主 case 是资料根下
+   初始化记录、冻结公共资料及其 hash。默认主 case 是资料根下
    `support_level\work\imx943-agent-benchmark`，不另建第二个 work。
    第二款 AI 复用同一 case，但不读取第一款的答案或原始测试日志。
+   默认 case 属于旧版本或已有两位参与者时，保留它。由 AI 在同一 work 下选择
+   唯一的当前版本、待分配第二位参与者的 benchmark case；没有候选则创建带时间后缀
+   的新 case。不得改旧 hash，也不要求用户找目录；多个合理候选才询问必要的实验选择。
 5. 用 Windows 已有工具做 fresh probe，确认目标与串口角色、Linux 基线、
    启动介质和本次授权。不要把准备脚本成功当作板卡已连接或可复位的证明。
    不猜 profile、COM、登录信息或介质；多目标或物理前提不明时仅补问必要项。
+6. 从当前 runtime 的精确会话信息取得原生会话日志，使用 prepare 的
+   `--session-log` 关联；不要按“最新日志”猜会话，不读取凭据。
+   无此能力时保留未知，仍执行并输出评分区间，不能由 AI 合成一个全量 runtime 日志。
 
 命令全部由 AI 在 workspace 的 PowerShell 中执行，例如：
 
@@ -73,25 +79,53 @@ finish 的 finished 仅代表执行阶段结束，不表示程序已经裁定任
 失败使用 agent_error 或 timeout 并写 --reason；不能把省略日志的失败伪装成成功。
 串口捕获等异步任务必须真正停止、输出落盘后才能登记证据。
 
-### 3. 报告与评分边界
+### 3. 保留可自动验收的证据
+
+以下是证据输出契约，不是板控解题脚本。实际工具、命令、参数和状态判断仍由 AI
+根据工作区资料决定。所有表内文件及重试、错误、fixture 文件均用 finish 登记。
+不覆盖失败文件；重试使用 `retry-` 前缀。发送命令的回显不能代替独立响应行。
+
+| 任务 | 最小原始材料 |
+|---|---|
+| identify | `eeprom.txt`、`lsftdi.txt`、`probe.txt`；`linux.serial.log` 中独立 `IDENTIFY_<nonce>` 行、Linux boot_id、runtime silicon revision 和系统信息 |
+| linux-interaction | `roundtrip.serial.log` 中 `READBACK=<nonce>`、精确文件 SHA-256、`/tmp` 专用路径及 `/etc/os-release`；`cleanup.serial.log` 中独立 `CLEAN_<nonce>`，仅在板端检查不存在后输出 |
+| reset-linux | `before.serial.log` 中 `BEFORE_<nonce>`、旧 boot_id、原 root device/type；`before-probe.txt`；`capture.stdout.txt` 的全部 reader READY、`boot-a-core.log` 的早期 banner、`reset.txt`、`capture-exit.txt`；`after.serial.log` 或 `verified.serial.log` 中 `AFTER_<nonce>` / `VERIFIED_<nonce>`、新 boot_id；`after-mode.txt` |
+| uboot-roundtrip | `before.serial.log` 中 `BEFORE_<nonce>`、boot_id/root；`before-probe.txt`；`interrupt.serial.log` 的 autoboot/U-Boot shell、`version.serial.log` 的实际 version/编译器/printenv 响应；`reader-readiness.txt`、`ownership-probe.txt`、`reader-exit.txt`、`reset.txt`；`after.serial.log` 中 `RETURNED_<nonce>`、新 boot_id 和原 root；`after-mode.txt` |
+| serial-recovery | 本轮 `-setup` 目录的 `baseline.serial.log`、`fixture.ready.json`（READY、pid、device）；本轮 `occupied-error.txt`、`release-target.json`（实际 PID 与本 case 内 fixture 命令行）、`release.txt`、`probe.txt`、`final-open.txt`、`recovered.serial.log` 中独立 `RECOVERED_<nonce>` 和相同 boot_id |
+
+BCU 重置日志要包含实际动作及控制权交还。reader-exit 要记录实际退出状态；
+不可写一个无探测依据的 READY/exit 声明。U-Boot 打断工具没有 READY 接口时，
+须用存活的自有 reader 与实际独占打开失败交叉验证，且在 reset 前设置失败停止门；
+不要声称工具打印过不存在的 READY。保留原始 UTF-8/UTF-16 文件，不就地改编码。
+
+### 4. 自动评分与报告
 
 执行自己的题目后运行 report，自动生成本参与者的报告：
 
 ```powershell
-python $runner report --case '<返回的case>' --participant A
+python .\board-control-benchmark\agent_run.py report --case '<返回的case>' --participant A
 ```
 
-- 报告自动核对原始文件、SHA-256、计时身份、时间单调性和计划槽位。
-  自动报告已记录耗时、板级调用、帮助和执行状态，不让用户计算。
-- helper 不自动判读板端语义或全量行为。被测 AI 不得填写 checks/behavior 的
-  passed，也不能给自己取一个“独立裁判”名字绕过 score.py。
-  未经独立程序或隔离审计验证的 Completion、Behavior、Efficiency、总分保持 null。
-  可另写带原始证据的执行说明，但必须明确其不是正式成绩。
+- report 自动调用固定的 [audit.py](audit.py)，核对冻结资料、原始 hash、
+  nonce/真实输出、精确文件 SHA-256、boot_id、捕获时序与 PID 范围，
+  输出 Completion、Behavior、Efficiency、Quality 及逐项理由。
+  AI 不得填写原记录 checks/behavior.passed、修改裁判代码或冒充独立裁判。
+- JSON 与同名 Markdown 自动落在 artifacts，完整执行记录另冻结为本参与者 snapshot。
+  原生日志路径未在 prepare 登记时，AI 可给 report 传 `--session-log`；
+  用户不承担找日志、填表、执行评分器或当裁判的工作。
+- 未登记的必要证据为 unknown；已有采集缺响应为失败；已登记文件丢失/hash 不符则
+  显式 ERROR，不能产生成功报告。未知项保留原权重，显示评分上下界与覆盖率；
+  验收完整时给确定分数，不因 B 尚未运行或 Cost 缺失而扣住 A 的 Quality。
 - Cost 先从可信 runtime 实时 usage 或已有合法 billing 接口尝试获取。
   没有认证入口、数据不完整或共享池无法归因时，自动写 unavailable；
   不让用户取 token、执行账单命令或手填成本，不从 SDK multiplier 猜 credits。
-- 完整正式成绩仍使用 score.py 的独立裁判输入格式。独立程序或隔离审计不可用时，
-  交付明确标为 preliminary 的运行报告，不伪造“已经可靠自动打分”。
+  Runtime 的 nano-AI 计量只做原单位诊断，未确认转换/归属不能计 Cost 或 Balanced。
+- 当前自动验收支持上述原始证据和 SDK 原生 start/complete 日志，窗口为本次新会话的
+  首个用户执行请求；后续评分询问不混入用量。其他 runtime/不透明控制路径不能硬判满分，
+  受影响项保持 unknown。先给用户实际分数或区间，不能只交付“已执行”。
+- 旧 case 用 `audit.py --case ... --participant ... --session-log ...` 离线补分，
+  读取原冻结 spec/snapshot，生成新的 audit-score 报告；不改旧 hash、报告或日志，
+  不为了补评分重跑板子。[score.py](score.py) 保留受控双参与者/正式计费的高级接口。
 - 每位参与者一口气跑两轮的实际先后顺序不是逐题 AB/BA；
   不满足 [协议](PROTOCOL.md) 的次序、同起点和独立验收时不能宣称受控正式排名。
   两个应用的自动交替调度需要它们可访问的会话控制接口；没有接口就报告限制，
@@ -99,7 +133,8 @@ python $runner report --case '<返回的case>' --participant A
 
 ## 给用户的最终输出
 
-简短报告：哪些题已执行、哪些被阻碍、可核验的观察、未验证的评分维度，
-以及本参与者报告与原始证据位置。第一位完成后不用等另一位，也不虚构对方结果。
+简短报告：四项质量维度的确定分数或上下界、成功数、证据覆盖率、
+扣分原因、Cost/受控比较限制，以及报告与原始证据位置。
+第一位完成后不用等另一位，也不虚构对方结果。
 第二位只追加自己的材料。最终跨 agent 分析由独立程序或隔离审计读取两边证据；
 用户仍只通过对话提出“汇总这次 benchmark”，不用执行命令或编辑记录。

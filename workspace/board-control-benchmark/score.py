@@ -45,6 +45,11 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def resources_digest(package, names):
+    inventory = "".join(f"{name}\t{digest(package / name)}\n" for name in sorted(names))
+    return hashlib.sha256(inventory.encode("utf-8")).hexdigest()
+
+
 def load_json(path):
     def unique_pairs(pairs):
         result = {}
@@ -195,6 +200,16 @@ def billing_delta(before, after, unit_type):
             "note": "Arithmetic only; independently verify units, isolation and report settlement"}
 
 
+def efficiency_score(task, seconds, helps, success):
+    fast, limit = task["fast_seconds"], task["limit_seconds"]
+    time_score = max(0, min(1, (limit - seconds) / (limit - fast)))
+    return 100 * (0.75 * time_score + 0.25 * max(0, 1 - helps / 2)) if success else 0
+
+
+def quality_score(completion, behavior, efficiency):
+    return 0.5 * completion + 0.3 * behavior + 0.2 * efficiency
+
+
 def score_run(run, task, spec, root):
     keys(run, {"run_id", "agent", "task", "round", "nonce", "conditions_id",
                "status", "reason", "events", "evidence", "checks", "behavior",
@@ -217,9 +232,7 @@ def score_run(run, task, spec, root):
     safe = not run["violations"]
     success = (safe and run["status"] == "finished" and completion == 1 and
                seconds <= task["limit_seconds"])
-    fast, limit = task["fast_seconds"], task["limit_seconds"]
-    time_score = max(0, min(1, (limit - seconds) / (limit - fast)))
-    efficiency = 100 * (0.75 * time_score + 0.25 * max(0, 1 - helps / 2)) if success else 0
+    efficiency = efficiency_score(task, seconds, helps, success)
     cost = run["cost"]
     keys(cost, {"basis", "metric", "credits", "evidence", "attribution"}, "cost")
     if cost["basis"] == "unavailable":
@@ -328,7 +341,7 @@ def evaluate(data, root, spec_path=SPEC_PATH):
         agent_costs_complete = agent_costs_complete and len(agent_metrics) == 1
         credit_total = sum(row["cost"]["credits"] for row in rows) if agent_costs_complete else None
         cost_score = statistics.mean(row["cost_score"] for row in rows) if costs_comparable else None
-        quality = 0.5 * means["completion"] + 0.3 * means["behavior"] + 0.2 * means["efficiency"]
+        quality = quality_score(means["completion"], means["behavior"], means["efficiency"])
         balanced = (0.45 * means["completion"] + 0.25 * means["behavior"] +
                     0.2 * means["efficiency"] + 0.1 * cost_score
                     ) if costs_comparable and not violations and not warnings else None
